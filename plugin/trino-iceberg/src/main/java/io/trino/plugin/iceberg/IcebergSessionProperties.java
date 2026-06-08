@@ -98,6 +98,7 @@ public final class IcebergSessionProperties
     private static final String IDLE_WRITER_MIN_FILE_SIZE = "idle_writer_min_file_size";
     public static final String COLLECT_EXTENDED_STATISTICS_ON_WRITE = "collect_extended_statistics_on_write";
     private static final String HIVE_CATALOG_NAME = "hive_catalog_name";
+    private static final String FALLBACK_CATALOG_NAME = "fallback_catalog_name";
     private static final String MINIMUM_ASSIGNED_SPLIT_WEIGHT = "minimum_assigned_split_weight";
     public static final String EXPIRE_SNAPSHOTS_MIN_RETENTION = "expire_snapshots_min_retention";
     public static final String REMOVE_ORPHAN_FILES_MIN_RETENTION = "remove_orphan_files_min_retention";
@@ -330,6 +331,13 @@ public final class IcebergSessionProperties
                         HIVE_CATALOG_NAME,
                         "Catalog to redirect to when a Hive table is referenced",
                         icebergConfig.getHiveCatalogName().orElse(null),
+                        // Session-level redirections configuration does not work well with views, as view body is analyzed in context
+                        // of a session with properties stripped off. Thus, this property is more of a test-only, or at most POC usefulness.
+                        true))
+                .add(stringProperty(
+                        FALLBACK_CATALOG_NAME,
+                        "Catalog to redirect to when a table is not found in this catalog",
+                        icebergConfig.getFallbackCatalogName().orElse(null),
                         // Session-level redirections configuration does not work well with views, as view body is analyzed in context
                         // of a session with properties stripped off. Thus, this property is more of a test-only, or at most POC usefulness.
                         true))
@@ -596,6 +604,11 @@ public final class IcebergSessionProperties
     public static Optional<String> getHiveCatalogName(ConnectorSession session)
     {
         return Optional.ofNullable(session.getProperty(HIVE_CATALOG_NAME, String.class));
+    }
+
+    public static Optional<String> getFallbackCatalogName(ConnectorSession session)
+    {
+        return Optional.ofNullable(session.getProperty(FALLBACK_CATALOG_NAME, String.class));
     }
 
     public static Duration getExpireSnapshotMinRetention(ConnectorSession session)

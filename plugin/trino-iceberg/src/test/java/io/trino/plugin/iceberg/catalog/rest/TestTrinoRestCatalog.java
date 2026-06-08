@@ -13,6 +13,7 @@
  */
 package io.trino.plugin.iceberg.catalog.rest;
 
+import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import io.trino.cache.EvictableCacheBuilder;
 import io.trino.metastore.TableInfo;
@@ -26,15 +27,22 @@ import io.trino.plugin.iceberg.catalog.rest.IcebergRestCatalogConfig.Security;
 import io.trino.spi.NodeVersion;
 import io.trino.spi.TrinoException;
 import io.trino.spi.catalog.CatalogName;
+import io.trino.spi.connector.CatalogSchemaTableName;
 import io.trino.spi.connector.ConnectorMetadata;
+import io.trino.spi.connector.ConnectorViewDefinition;
+import io.trino.spi.connector.SchemaTableName;
 import io.trino.spi.security.PrincipalType;
 import io.trino.spi.security.TrinoPrincipal;
+import org.apache.iceberg.PartitionSpec;
+import org.apache.iceberg.Schema;
+import org.apache.iceberg.SortOrder;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.SessionCatalog.SessionContext;
 import org.apache.iceberg.exceptions.NoSuchNamespaceException;
 import org.apache.iceberg.exceptions.RESTException;
 import org.apache.iceberg.rest.DelegatingRestSessionCatalog;
 import org.apache.iceberg.rest.RESTSessionCatalog;
+import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -55,6 +63,7 @@ import static io.trino.plugin.iceberg.IcebergTestUtils.TABLE_STATISTICS_READER;
 import static io.trino.plugin.iceberg.catalog.rest.IcebergRestCatalogConfig.SessionType.NONE;
 import static io.trino.plugin.iceberg.catalog.rest.RestCatalogTestUtils.backendCatalog;
 import static io.trino.plugin.iceberg.delete.DeletionVectorWriter.UNSUPPORTED_DELETION_VECTOR_WRITER;
+import static io.trino.spi.type.IntegerType.INTEGER;
 import static io.trino.sql.planner.TestingPlannerContext.PLANNER_CONTEXT;
 import static io.trino.testing.TestingNames.randomNameSuffix;
 import static io.trino.type.InternalTypeManager.TESTING_TYPE_MANAGER;
@@ -270,6 +279,61 @@ public class TestTrinoRestCatalog
         public boolean namespaceExists(SessionContext context, Namespace namespace)
         {
             return namespace.equals(EXISTING_NAMESPACE);
+        }
+    }
+
+    @Test
+    void testRedirectTable()
+            throws Exception
+    {
+        TrinoCatalog catalog = createTrinoCatalog(false);
+        String namespace = "test_fallback_redirect_" + randomNameSuffix();
+        String fallbackCatalogName = "iceberg_legacy";
+        SchemaTableName table = new SchemaTableName(namespace, "a_table");
+        SchemaTableName view = new SchemaTableName(namespace, "a_view");
+        SchemaTableName missing = new SchemaTableName(namespace, "missing");
+        try {
+            catalog.createNamespace(SESSION, namespace, defaultNamespaceProperties(namespace), new TrinoPrincipal(PrincipalType.USER, SESSION.getUser()));
+            catalog.newCreateTableTransaction(
+                            SESSION,
+                            table,
+                            new Schema(Types.NestedField.optional(1, "col1", Types.LongType.get())),
+                            PartitionSpec.unpartitioned(),
+                            SortOrder.unsorted(),
+                            Optional.of(arbitraryTableLocation(catalog, SESSION, table)),
+                            ImmutableMap.of())
+                    .commitTransaction();
+            catalog.createView(
+                    SESSION,
+                    view,
+                    new ConnectorViewDefinition(
+                            "SELECT 1 id",
+                            Optional.empty(),
+                            Optional.empty(),
+                            ImmutableList.of(new ConnectorViewDefinition.ViewColumn("id", INTEGER.getTypeId(), Optional.empty())),
+                            Optional.empty(),
+                            Optional.of(SESSION.getUser()),
+                            false,
+                            ImmutableList.of()),
+                    false);
+
+            // A table or view that exists in this catalog is not redirected.
+            assertThat(catalog.redirectTable(SESSION, table, fallbackCatalogName)).isEmpty();
+            assertThat(catalog.redirectTable(SESSION, view, fallbackCatalogName)).isEmpty();
+            // A metadata table of an existing table is not redirected (existence is checked against the base table).
+            assertThat(catalog.redirectTable(SESSION, new SchemaTableName(namespace, "a_table$partitions"), fallbackCatalogName)).isEmpty();
+
+            // A missing relation is redirected to the fallback catalog, carrying the original (possibly suffixed) name.
+            assertThat(catalog.redirectTable(SESSION, missing, fallbackCatalogName))
+                    .contains(new CatalogSchemaTableName(fallbackCatalogName, missing));
+            SchemaTableName missingPartitions = new SchemaTableName(namespace, "missing$partitions");
+            assertThat(catalog.redirectTable(SESSION, missingPartitions, fallbackCatalogName))
+                    .contains(new CatalogSchemaTableName(fallbackCatalogName, missingPartitions));
+        }
+        finally {
+            catalog.dropView(SESSION, view);
+            catalog.dropTable(SESSION, table);
+            catalog.dropNamespace(SESSION, namespace);
         }
     }
 

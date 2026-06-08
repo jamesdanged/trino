@@ -301,6 +301,7 @@ import static io.trino.plugin.iceberg.IcebergMetadataColumn.ROW_ID;
 import static io.trino.plugin.iceberg.IcebergMetadataColumn.isMetadataColumnId;
 import static io.trino.plugin.iceberg.IcebergPartitionFunction.Transform.BUCKET;
 import static io.trino.plugin.iceberg.IcebergSessionProperties.getExpireSnapshotMinRetention;
+import static io.trino.plugin.iceberg.IcebergSessionProperties.getFallbackCatalogName;
 import static io.trino.plugin.iceberg.IcebergSessionProperties.getHiveCatalogName;
 import static io.trino.plugin.iceberg.IcebergSessionProperties.getQueryPartitionFilterRequiredSchemas;
 import static io.trino.plugin.iceberg.IcebergSessionProperties.getRemoveOrphanFilesMinRetention;
@@ -4250,11 +4251,24 @@ public class IcebergMetadata
     @Override
     public Optional<CatalogSchemaTableName> redirectTable(ConnectorSession session, SchemaTableName tableName)
     {
-        Optional<String> targetCatalogName = getHiveCatalogName(session);
-        if (targetCatalogName.isEmpty()) {
-            return Optional.empty();
+        // Redirect a table that is found in this catalog but is not an Iceberg table (e.g. a Hive table) to the Hive catalog.
+        Optional<String> hiveCatalogName = getHiveCatalogName(session);
+        if (hiveCatalogName.isPresent()) {
+            Optional<CatalogSchemaTableName> redirect = catalog.redirectTable(session, tableName, hiveCatalogName.get());
+            if (redirect.isPresent()) {
+                return redirect;
+            }
         }
-        return catalog.redirectTable(session, tableName, targetCatalogName.get());
+
+        // Redirect a relation that does not exist in this catalog to the fallback catalog. Enables gradual migration of
+        // Iceberg tables to a different catalog without changing the catalog clients reference. The existence check is
+        // delegated to the catalog implementation (only the Iceberg REST catalog redirects absent relations), which
+        // receives the fallback catalog as the redirect target.
+        Optional<String> fallbackCatalogName = getFallbackCatalogName(session);
+        if (fallbackCatalogName.isPresent()) {
+            return catalog.redirectTable(session, tableName, fallbackCatalogName.get());
+        }
+        return Optional.empty();
     }
 
     @Override
