@@ -301,6 +301,7 @@ import static io.trino.plugin.iceberg.IcebergMetadataColumn.ROW_ID;
 import static io.trino.plugin.iceberg.IcebergMetadataColumn.isMetadataColumnId;
 import static io.trino.plugin.iceberg.IcebergPartitionFunction.Transform.BUCKET;
 import static io.trino.plugin.iceberg.IcebergSessionProperties.getExpireSnapshotMinRetention;
+import static io.trino.plugin.iceberg.IcebergSessionProperties.getFallbackCatalogName;
 import static io.trino.plugin.iceberg.IcebergSessionProperties.getHiveCatalogName;
 import static io.trino.plugin.iceberg.IcebergSessionProperties.getQueryPartitionFilterRequiredSchemas;
 import static io.trino.plugin.iceberg.IcebergSessionProperties.getRemoveOrphanFilesMinRetention;
@@ -4250,11 +4251,30 @@ public class IcebergMetadata
     @Override
     public Optional<CatalogSchemaTableName> redirectTable(ConnectorSession session, SchemaTableName tableName)
     {
-        Optional<String> targetCatalogName = getHiveCatalogName(session);
-        if (targetCatalogName.isEmpty()) {
+        // Redirect a table that is found in this catalog but is not an Iceberg table (e.g. a Hive table) to the Hive catalog.
+        Optional<String> hiveCatalogName = getHiveCatalogName(session);
+        if (hiveCatalogName.isPresent()) {
+            Optional<CatalogSchemaTableName> redirect = catalog.redirectTable(session, tableName, hiveCatalogName.get());
+            if (redirect.isPresent()) {
+                return redirect;
+            }
+        }
+
+        // Redirect a table that is not found in this catalog to the fallback catalog. Enables gradual migration of
+        // Iceberg tables to a different catalog without changing the catalog clients reference.
+        Optional<String> fallbackCatalogName = getFallbackCatalogName(session);
+        if (fallbackCatalogName.isEmpty() || !isIcebergTableName(tableName.getTableName())) {
             return Optional.empty();
         }
-        return catalog.redirectTable(session, tableName, targetCatalogName.get());
+        // Check existence against the base data table, but redirect using the original (possibly "$partitions"-suffixed) name.
+        SchemaTableName baseTableName = new SchemaTableName(tableName.getSchemaName(), tableNameFrom(tableName.getTableName()));
+        try {
+            catalog.loadTable(session, baseTableName);
+            return Optional.empty();
+        }
+        catch (TableNotFoundException e) {
+            return Optional.of(new CatalogSchemaTableName(fallbackCatalogName.get(), tableName));
+        }
     }
 
     @Override
