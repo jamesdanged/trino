@@ -157,6 +157,14 @@ implementation is used:
 * - `iceberg.hive-catalog-name`
   - Catalog to redirect to when a Hive table is referenced.
   -
+* - `iceberg.preferred-catalog-name`
+  - Catalog that takes precedence over this catalog when a referenced table also
+    exists there. Useful for gradually migrating Iceberg tables to a different
+    catalog (for example, from a Hive metastore-backed catalog to a REST catalog)
+    without changing the catalog that clients reference: as soon as a table is
+    copied into the preferred catalog, that copy is used. Works with any Iceberg
+    catalog type, including REST.
+  -
 * - `iceberg.register-table-procedure.enabled`
   - Enable to allow user to call [`register_table` procedure](iceberg-register-table).
   - `false`
@@ -2299,6 +2307,17 @@ before re-analyzing.
 
 The connector supports redirection from Iceberg tables to Hive tables with the
 `iceberg.hive-catalog-name` catalog configuration property.
+
+The connector also supports redirection from one Iceberg catalog to a preferred
+Iceberg catalog with the `iceberg.preferred-catalog-name` catalog configuration
+property. When a referenced table also exists in the preferred catalog, the query
+is redirected there, so the preferred copy takes precedence over this catalog; if
+the table does not exist in the preferred catalog, this catalog is used. This
+enables gradually migrating Iceberg tables to a different catalog, including a REST
+catalog, without changing the catalog that clients reference: as soon as a table is
+copied into the preferred catalog, that copy is used. Redirection applies to reads
+and writes, but not to `CREATE TABLE AS` or `TRUNCATE`. Set the preferred catalog to
+a different catalog than the one being configured.
 
 ### File system cache
 

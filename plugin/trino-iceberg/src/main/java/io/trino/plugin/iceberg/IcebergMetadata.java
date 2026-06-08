@@ -106,6 +106,7 @@ import io.trino.spi.connector.ConstraintApplicationResult;
 import io.trino.spi.connector.DiscretePredicates;
 import io.trino.spi.connector.LimitApplicationResult;
 import io.trino.spi.connector.MaterializedViewFreshness;
+import io.trino.spi.connector.MetadataProvider;
 import io.trino.spi.connector.ProjectionApplicationResult;
 import io.trino.spi.connector.RelationColumnsMetadata;
 import io.trino.spi.connector.RelationCommentMetadata;
@@ -302,6 +303,7 @@ import static io.trino.plugin.iceberg.IcebergMetadataColumn.isMetadataColumnId;
 import static io.trino.plugin.iceberg.IcebergPartitionFunction.Transform.BUCKET;
 import static io.trino.plugin.iceberg.IcebergSessionProperties.getExpireSnapshotMinRetention;
 import static io.trino.plugin.iceberg.IcebergSessionProperties.getHiveCatalogName;
+import static io.trino.plugin.iceberg.IcebergSessionProperties.getPreferredCatalogName;
 import static io.trino.plugin.iceberg.IcebergSessionProperties.getQueryPartitionFilterRequiredSchemas;
 import static io.trino.plugin.iceberg.IcebergSessionProperties.getRemoveOrphanFilesMinRetention;
 import static io.trino.plugin.iceberg.IcebergSessionProperties.isBucketExecutionEnabled;
@@ -494,6 +496,7 @@ public class IcebergMetadata
     private final TypeManager typeManager;
     private final JsonCodec<CommitTaskData> commitTaskCodec;
     private final TrinoCatalog catalog;
+    private final MetadataProvider metadataProvider;
     private final IcebergFileSystemFactory fileSystemFactory;
     private final TableStatisticsReader tableStatisticsReader;
     private final TableStatisticsWriter tableStatisticsWriter;
@@ -517,6 +520,7 @@ public class IcebergMetadata
             TypeManager typeManager,
             JsonCodec<CommitTaskData> commitTaskCodec,
             TrinoCatalog catalog,
+            MetadataProvider metadataProvider,
             IcebergFileSystemFactory fileSystemFactory,
             TableStatisticsReader tableStatisticsReader,
             TableStatisticsWriter tableStatisticsWriter,
@@ -534,6 +538,7 @@ public class IcebergMetadata
         this.typeManager = requireNonNull(typeManager, "typeManager is null");
         this.commitTaskCodec = requireNonNull(commitTaskCodec, "commitTaskCodec is null");
         this.catalog = requireNonNull(catalog, "catalog is null");
+        this.metadataProvider = requireNonNull(metadataProvider, "metadataProvider is null");
         this.fileSystemFactory = requireNonNull(fileSystemFactory, "fileSystemFactory is null");
         this.tableStatisticsReader = requireNonNull(tableStatisticsReader, "tableStatisticsReader is null");
         this.tableStatisticsWriter = requireNonNull(tableStatisticsWriter, "tableStatisticsWriter is null");
@@ -4250,11 +4255,31 @@ public class IcebergMetadata
     @Override
     public Optional<CatalogSchemaTableName> redirectTable(ConnectorSession session, SchemaTableName tableName)
     {
-        Optional<String> targetCatalogName = getHiveCatalogName(session);
-        if (targetCatalogName.isEmpty()) {
+        // Redirect a table that is found in this catalog but is not an Iceberg table (e.g. a Hive table) to the Hive catalog.
+        Optional<String> hiveCatalogName = getHiveCatalogName(session);
+        if (hiveCatalogName.isPresent()) {
+            Optional<CatalogSchemaTableName> redirect = catalog.redirectTable(session, tableName, hiveCatalogName.get());
+            if (redirect.isPresent()) {
+                return redirect;
+            }
+        }
+
+        // Redirect to the preferred catalog when the referenced table also exists there, so that a copy migrated to the
+        // preferred catalog takes precedence over this catalog. Enables gradual migration of Iceberg tables to a different
+        // catalog without changing the catalog clients reference. If the table is absent from the preferred catalog, this
+        // catalog is used.
+        Optional<String> preferredCatalogName = getPreferredCatalogName(session);
+        if (preferredCatalogName.isEmpty() || !isIcebergTableName(tableName.getTableName())) {
             return Optional.empty();
         }
-        return catalog.redirectTable(session, tableName, targetCatalogName.get());
+        // Check existence against the base data table, but redirect using the original (possibly "$partitions"-suffixed) name.
+        CatalogSchemaTableName preferredBaseTableName = new CatalogSchemaTableName(
+                preferredCatalogName.get(),
+                new SchemaTableName(tableName.getSchemaName(), tableNameFrom(tableName.getTableName())));
+        if (metadataProvider.getRelationMetadata(session, preferredBaseTableName).isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(new CatalogSchemaTableName(preferredCatalogName.get(), tableName));
     }
 
     @Override

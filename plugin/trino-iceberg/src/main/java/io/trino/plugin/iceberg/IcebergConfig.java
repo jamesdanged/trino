@@ -77,6 +77,7 @@ public class IcebergConfig
     private boolean registerTableProcedureEnabled;
     private boolean addFilesProcedureEnabled;
     private Optional<String> hiveCatalogName = Optional.empty();
+    private Optional<String> preferredCatalogName = Optional.empty();
     private int formatVersion = 2;
     private Duration expireSnapshotsMinRetention = new Duration(7, DAYS);
     private Duration removeOrphanFilesMinRetention = new Duration(7, DAYS);
@@ -323,6 +324,19 @@ public class IcebergConfig
     public IcebergConfig setHiveCatalogName(String hiveCatalogName)
     {
         this.hiveCatalogName = Optional.ofNullable(hiveCatalogName);
+        return this;
+    }
+
+    public Optional<String> getPreferredCatalogName()
+    {
+        return preferredCatalogName;
+    }
+
+    @Config("iceberg.preferred-catalog-name")
+    @ConfigDescription("Catalog that takes precedence over this catalog when a referenced table also exists there")
+    public IcebergConfig setPreferredCatalogName(String preferredCatalogName)
+    {
+        this.preferredCatalogName = Optional.ofNullable(preferredCatalogName);
         return this;
     }
 
