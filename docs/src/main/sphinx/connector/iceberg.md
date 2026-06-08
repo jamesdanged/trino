@@ -157,6 +157,13 @@ implementation is used:
 * - `iceberg.hive-catalog-name`
   - Catalog to redirect to when a Hive table is referenced.
   -
+* - `iceberg.fallback-catalog-name`
+  - Catalog to redirect to when a relation (table or view) is not found in this
+    catalog. Only supported on the Iceberg REST catalog. Useful for gradually
+    migrating Iceberg tables to a REST catalog (for example, Polaris): clients point
+    at the REST catalog, and relations that have not been migrated yet are served
+    from the named fallback catalog.
+  -
 * - `iceberg.register-table-procedure.enabled`
   - Enable to allow user to call [`register_table` procedure](iceberg-register-table).
   - `false`
@@ -2299,6 +2306,16 @@ before re-analyzing.
 
 The connector supports redirection from Iceberg tables to Hive tables with the
 `iceberg.hive-catalog-name` catalog configuration property.
+
+The Iceberg REST catalog also supports redirection to a fallback Iceberg catalog
+with the `iceberg.fallback-catalog-name` catalog configuration property. When a
+referenced relation (table or view) does not exist in the REST catalog, the query
+is redirected to the named fallback catalog; relations that exist in the REST
+catalog are served from it. This enables gradually migrating Iceberg tables to a
+REST catalog without changing the catalog that clients reference: clients point at
+the REST catalog, and not-yet-migrated relations are resolved against the fallback.
+Redirection applies to reads and writes, but not to `CREATE TABLE AS` or
+`TRUNCATE`. Set the fallback to a different catalog than the REST catalog itself.
 
 ### File system cache
 

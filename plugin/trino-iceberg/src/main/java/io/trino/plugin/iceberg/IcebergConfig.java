@@ -77,6 +77,7 @@ public class IcebergConfig
     private boolean registerTableProcedureEnabled;
     private boolean addFilesProcedureEnabled;
     private Optional<String> hiveCatalogName = Optional.empty();
+    private Optional<String> fallbackCatalogName = Optional.empty();
     private int formatVersion = 2;
     private Duration expireSnapshotsMinRetention = new Duration(7, DAYS);
     private Duration removeOrphanFilesMinRetention = new Duration(7, DAYS);
@@ -323,6 +324,19 @@ public class IcebergConfig
     public IcebergConfig setHiveCatalogName(String hiveCatalogName)
     {
         this.hiveCatalogName = Optional.ofNullable(hiveCatalogName);
+        return this;
+    }
+
+    public Optional<String> getFallbackCatalogName()
+    {
+        return fallbackCatalogName;
+    }
+
+    @Config("iceberg.fallback-catalog-name")
+    @ConfigDescription("Catalog to redirect to when a table is not found in this catalog")
+    public IcebergConfig setFallbackCatalogName(String fallbackCatalogName)
+    {
+        this.fallbackCatalogName = Optional.ofNullable(fallbackCatalogName);
         return this;
     }
 

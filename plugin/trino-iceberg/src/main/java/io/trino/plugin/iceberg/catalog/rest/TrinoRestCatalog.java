@@ -98,6 +98,8 @@ import static io.trino.plugin.iceberg.IcebergErrorCode.ICEBERG_FILESYSTEM_ERROR;
 import static io.trino.plugin.iceberg.IcebergErrorCode.ICEBERG_UNSUPPORTED_VIEW_DIALECT;
 import static io.trino.plugin.iceberg.IcebergSchemaProperties.LOCATION_PROPERTY;
 import static io.trino.plugin.iceberg.IcebergSchemaProperties.SUPPORTED_SCHEMA_PROPERTIES;
+import static io.trino.plugin.iceberg.IcebergTableName.isIcebergTableName;
+import static io.trino.plugin.iceberg.IcebergTableName.tableNameFrom;
 import static io.trino.plugin.iceberg.IcebergUtil.quotedTableName;
 import static io.trino.plugin.iceberg.catalog.AbstractTrinoCatalog.ICEBERG_VIEW_RUN_AS_OWNER;
 import static io.trino.spi.StandardErrorCode.NOT_SUPPORTED;
@@ -853,6 +855,32 @@ public class TrinoRestCatalog
     public Optional<CatalogSchemaTableName> redirectTable(ConnectorSession session, SchemaTableName tableName, String hiveCatalogName)
     {
         return Optional.empty();
+    }
+
+    @Override
+    public Optional<CatalogSchemaTableName> redirectTableToFallback(ConnectorSession session, SchemaTableName tableName, String fallbackCatalogName)
+    {
+        if (!isIcebergTableName(tableName.getTableName())) {
+            return Optional.empty();
+        }
+        // Existence is checked against the base relation, but the redirect carries the original (possibly "$partitions"-suffixed) name.
+        SchemaTableName baseName = new SchemaTableName(tableName.getSchemaName(), tableNameFrom(tableName.getTableName()));
+        if (relationExists(session, baseName)) {
+            return Optional.empty();
+        }
+        return Optional.of(new CatalogSchemaTableName(fallbackCatalogName, tableName));
+    }
+
+    private boolean relationExists(ConnectorSession session, SchemaTableName name)
+    {
+        try {
+            loadTable(session, name);
+            return true;
+        }
+        catch (TableNotFoundException e) {
+            // Not a table; fall through to check whether it is a view.
+        }
+        return getIcebergView(session, name, false).isPresent();
     }
 
     @Override

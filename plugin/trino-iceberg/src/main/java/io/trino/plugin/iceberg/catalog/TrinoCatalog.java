@@ -202,6 +202,16 @@ public interface TrinoCatalog
 
     Optional<CatalogSchemaTableName> redirectTable(ConnectorSession session, SchemaTableName tableName, String hiveCatalogName);
 
+    /**
+     * Redirects a relation that does not exist in this catalog to the given fallback catalog, so it can be resolved
+     * against another Iceberg catalog. Returns empty when the relation (table or view) exists in this catalog, or when
+     * this catalog does not support fallback redirection. Only the Iceberg REST catalog implements this.
+     */
+    default Optional<CatalogSchemaTableName> redirectTableToFallback(ConnectorSession session, SchemaTableName tableName, String fallbackCatalogName)
+    {
+        return Optional.empty();
+    }
+
     default Metrics getMetrics()
     {
         return Metrics.EMPTY;
