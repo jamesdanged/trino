@@ -77,7 +77,7 @@ public class IcebergConfig
     private boolean registerTableProcedureEnabled;
     private boolean addFilesProcedureEnabled;
     private Optional<String> hiveCatalogName = Optional.empty();
-    private Optional<String> fallbackCatalogName = Optional.empty();
+    private Optional<String> preferredCatalogName = Optional.empty();
     private int formatVersion = 2;
     private Duration expireSnapshotsMinRetention = new Duration(7, DAYS);
     private Duration removeOrphanFilesMinRetention = new Duration(7, DAYS);
@@ -327,16 +327,16 @@ public class IcebergConfig
         return this;
     }
 
-    public Optional<String> getFallbackCatalogName()
+    public Optional<String> getPreferredCatalogName()
     {
-        return fallbackCatalogName;
+        return preferredCatalogName;
     }
 
-    @Config("iceberg.fallback-catalog-name")
-    @ConfigDescription("Catalog to redirect to when a table is not found in this catalog")
-    public IcebergConfig setFallbackCatalogName(String fallbackCatalogName)
+    @Config("iceberg.preferred-catalog-name")
+    @ConfigDescription("Catalog that takes precedence over this catalog when a referenced table also exists there")
+    public IcebergConfig setPreferredCatalogName(String preferredCatalogName)
     {
-        this.fallbackCatalogName = Optional.ofNullable(fallbackCatalogName);
+        this.preferredCatalogName = Optional.ofNullable(preferredCatalogName);
         return this;
     }
 

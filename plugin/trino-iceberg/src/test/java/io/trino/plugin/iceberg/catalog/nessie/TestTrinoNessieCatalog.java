@@ -25,6 +25,7 @@ import io.trino.plugin.iceberg.containers.NessieContainer;
 import io.trino.spi.NodeVersion;
 import io.trino.spi.catalog.CatalogName;
 import io.trino.spi.connector.ConnectorMetadata;
+import io.trino.spi.connector.MetadataProvider;
 import io.trino.spi.connector.SchemaTableName;
 import io.trino.spi.security.PrincipalType;
 import io.trino.spi.security.TrinoPrincipal;
@@ -204,6 +205,7 @@ public class TestTrinoNessieCatalog
                     PLANNER_CONTEXT.getTypeManager(),
                     jsonCodec(CommitTaskData.class),
                     catalog,
+                    MetadataProvider.NOOP_METADATA_PROVIDER,
                     (_, _) -> {
                         throw new UnsupportedOperationException();
                     },

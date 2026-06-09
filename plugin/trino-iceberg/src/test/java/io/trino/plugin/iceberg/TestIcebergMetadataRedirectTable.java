@@ -13,6 +13,7 @@
  */
 package io.trino.plugin.iceberg;
 
+import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import io.trino.metastore.TableInfo;
@@ -27,11 +28,12 @@ import io.trino.spi.connector.ColumnMetadata;
 import io.trino.spi.connector.ConnectorMaterializedViewDefinition;
 import io.trino.spi.connector.ConnectorMetadata;
 import io.trino.spi.connector.ConnectorSession;
+import io.trino.spi.connector.ConnectorTableSchema;
 import io.trino.spi.connector.ConnectorViewDefinition;
+import io.trino.spi.connector.MetadataProvider;
 import io.trino.spi.connector.RelationColumnsMetadata;
 import io.trino.spi.connector.RelationCommentMetadata;
 import io.trino.spi.connector.SchemaTableName;
-import io.trino.spi.connector.TableNotFoundException;
 import io.trino.spi.security.TrinoPrincipal;
 import io.trino.testing.TestingConnectorSession;
 import org.apache.iceberg.BaseTable;
@@ -61,61 +63,79 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 final class TestIcebergMetadataRedirectTable
 {
-    private static final SchemaTableName LOCAL_TABLE = new SchemaTableName("schema", "present");
-    private static final SchemaTableName MIGRATED_TABLE = new SchemaTableName("schema", "migrated");
-    private static final String FALLBACK_CATALOG = "iceberg_polaris";
+    private static final String PREFERRED_CATALOG = "iceberg_polaris";
+    private static final SchemaTableName TABLE = new SchemaTableName("schema", "orders");
+    private static final CatalogSchemaTableName PREFERRED_TABLE = new CatalogSchemaTableName(PREFERRED_CATALOG, TABLE);
 
     @Test
-    void testRedirectsWhenTableNotFoundLocally()
+    void testRedirectsWhenTableExistsInPreferredCatalog()
     {
-        ConnectorMetadata metadata = metadataOver(LOCAL_TABLE);
-        assertThat(metadata.redirectTable(sessionWithFallback(), MIGRATED_TABLE))
-                .contains(new CatalogSchemaTableName(FALLBACK_CATALOG, MIGRATED_TABLE));
+        // The preferred catalog has the table, so it is preferred regardless of whether this catalog has it.
+        ConnectorMetadata metadata = metadata(existsInPreferred(TABLE));
+        assertThat(metadata.redirectTable(sessionWithPreferred(), TABLE))
+                .contains(PREFERRED_TABLE);
     }
 
     @Test
-    void testNoRedirectWhenTablePresentLocally()
+    void testNoRedirectWhenTableAbsentFromPreferredCatalog()
     {
-        ConnectorMetadata metadata = metadataOver(LOCAL_TABLE);
-        assertThat(metadata.redirectTable(sessionWithFallback(), LOCAL_TABLE))
+        // The preferred catalog does not have the table, so this catalog is used.
+        ConnectorMetadata metadata = metadata(existsInPreferred(/* nothing */));
+        assertThat(metadata.redirectTable(sessionWithPreferred(), TABLE))
                 .isEmpty();
     }
 
     @Test
-    void testNoRedirectWhenFallbackNotConfigured()
+    void testNoRedirectWhenPreferredCatalogNotConfigured()
     {
-        ConnectorMetadata metadata = metadataOver(LOCAL_TABLE);
-        assertThat(metadata.redirectTable(sessionWithoutFallback(), MIGRATED_TABLE))
+        ConnectorMetadata metadata = metadata(existsInPreferred(TABLE));
+        assertThat(metadata.redirectTable(sessionWithoutPreferred(), TABLE))
                 .isEmpty();
     }
 
     @Test
-    void testRedirectsMetadataTableOfMigratedTable()
+    void testRedirectsMetadataTableWhenBaseTableExistsInPreferredCatalog()
     {
-        // Querying "migrated$partitions" must redirect carrying the original suffixed name,
-        // because existence is checked against the base data table "migrated".
-        ConnectorMetadata metadata = metadataOver(LOCAL_TABLE);
-        SchemaTableName partitions = new SchemaTableName("schema", "migrated$partitions");
-        assertThat(metadata.redirectTable(sessionWithFallback(), partitions))
-                .contains(new CatalogSchemaTableName(FALLBACK_CATALOG, partitions));
+        // Existence is checked against the base table "orders"; the redirect carries the original suffixed name.
+        ConnectorMetadata metadata = metadata(existsInPreferred(TABLE));
+        SchemaTableName partitions = new SchemaTableName("schema", "orders$partitions");
+        assertThat(metadata.redirectTable(sessionWithPreferred(), partitions))
+                .contains(new CatalogSchemaTableName(PREFERRED_CATALOG, partitions));
     }
 
     @Test
-    void testNoRedirectForMetadataTableOfLocalTable()
+    void testNoRedirectForMetadataTableWhenBaseTableAbsentFromPreferredCatalog()
     {
-        // Regression guard for suffix handling: "present$partitions" of a LOCAL table must NOT redirect.
-        ConnectorMetadata metadata = metadataOver(LOCAL_TABLE);
-        SchemaTableName partitions = new SchemaTableName("schema", "present$partitions");
-        assertThat(metadata.redirectTable(sessionWithFallback(), partitions))
+        // Regression guard for suffix handling: "orders$partitions" must not redirect when "orders" is absent there.
+        ConnectorMetadata metadata = metadata(existsInPreferred(/* nothing */));
+        SchemaTableName partitions = new SchemaTableName("schema", "orders$partitions");
+        assertThat(metadata.redirectTable(sessionWithPreferred(), partitions))
                 .isEmpty();
     }
 
-    private static ConnectorMetadata metadataOver(SchemaTableName... presentTables)
+    @Test
+    void testHiveRedirectTakesPrecedence()
+    {
+        // When a Hive (non-Iceberg) redirect applies, it wins and the preferred catalog is never consulted.
+        CatalogSchemaTableName hiveTarget = new CatalogSchemaTableName("hive", TABLE);
+        FakeTrinoCatalog catalog = new FakeTrinoCatalog(Optional.of(hiveTarget));
+        ConnectorMetadata metadata = metadata(catalog, failingMetadataProvider());
+        assertThat(metadata.redirectTable(sessionWithHiveAndPreferred(), TABLE))
+                .contains(hiveTarget);
+    }
+
+    private static ConnectorMetadata metadata(MetadataProvider metadataProvider)
+    {
+        return metadata(new FakeTrinoCatalog(Optional.empty()), metadataProvider);
+    }
+
+    private static ConnectorMetadata metadata(TrinoCatalog catalog, MetadataProvider metadataProvider)
     {
         return new IcebergMetadata(
                 PLANNER_CONTEXT.getTypeManager(),
                 jsonCodec(CommitTaskData.class),
-                new FakeTrinoCatalog(ImmutableSet.copyOf(presentTables)),
+                catalog,
+                metadataProvider,
                 (_, _) -> {
                     throw new UnsupportedOperationException();
                 },
@@ -133,12 +153,36 @@ final class TestIcebergMetadataRedirectTable
                 ZERO);
     }
 
-    private static ConnectorSession sessionWithFallback()
+    private static MetadataProvider existsInPreferred(SchemaTableName... tables)
     {
-        return session(ImmutableMap.of("fallback_catalog_name", FALLBACK_CATALOG));
+        ImmutableSet.Builder<CatalogSchemaTableName> present = ImmutableSet.builder();
+        for (SchemaTableName table : tables) {
+            present.add(new CatalogSchemaTableName(PREFERRED_CATALOG, table));
+        }
+        Set<CatalogSchemaTableName> presentTables = present.build();
+        return (_, tableName) -> presentTables.contains(tableName)
+                ? Optional.of(new ConnectorTableSchema(tableName.getSchemaTableName(), ImmutableList.of(), ImmutableList.of()))
+                : Optional.empty();
     }
 
-    private static ConnectorSession sessionWithoutFallback()
+    private static MetadataProvider failingMetadataProvider()
+    {
+        return (_, _) -> {
+            throw new AssertionError("preferred catalog must not be consulted when the Hive redirect applies");
+        };
+    }
+
+    private static ConnectorSession sessionWithPreferred()
+    {
+        return session(ImmutableMap.of("preferred_catalog_name", PREFERRED_CATALOG));
+    }
+
+    private static ConnectorSession sessionWithHiveAndPreferred()
+    {
+        return session(ImmutableMap.of("hive_catalog_name", "hive", "preferred_catalog_name", PREFERRED_CATALOG));
+    }
+
+    private static ConnectorSession sessionWithoutPreferred()
     {
         return session(ImmutableMap.of());
     }
@@ -158,33 +202,29 @@ final class TestIcebergMetadataRedirectTable
     }
 
     /**
-     * Hand-written fake (the project bans mocking libraries). Only {@link #loadTable} is relevant to
-     * {@code redirectTable}: it throws {@link TableNotFoundException} unless the base table is present.
-     * The returned value is unused by {@code redirectTable}, so present tables resolve to {@code null}.
+     * Hand-written fake (the project bans mocking libraries). Only {@link #redirectTable} is relevant to the metadata
+     * under test: it returns the configured Hive redirect. No other method is exercised by {@code redirectTable}.
      */
     private static final class FakeTrinoCatalog
             implements TrinoCatalog
     {
-        private final Set<SchemaTableName> presentTables;
+        private final Optional<CatalogSchemaTableName> hiveRedirect;
 
-        private FakeTrinoCatalog(Set<SchemaTableName> presentTables)
+        private FakeTrinoCatalog(Optional<CatalogSchemaTableName> hiveRedirect)
         {
-            this.presentTables = ImmutableSet.copyOf(presentTables);
-        }
-
-        @Override
-        public BaseTable loadTable(ConnectorSession session, SchemaTableName schemaTableName)
-        {
-            if (!presentTables.contains(schemaTableName)) {
-                throw new TableNotFoundException(schemaTableName);
-            }
-            return null;
+            this.hiveRedirect = hiveRedirect;
         }
 
         @Override
         public Optional<CatalogSchemaTableName> redirectTable(ConnectorSession session, SchemaTableName tableName, String hiveCatalogName)
         {
-            return Optional.empty();
+            return hiveRedirect;
+        }
+
+        @Override
+        public BaseTable loadTable(ConnectorSession session, SchemaTableName schemaTableName)
+        {
+            throw new UnsupportedOperationException();
         }
 
         @Override

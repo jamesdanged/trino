@@ -36,6 +36,7 @@ import io.trino.spi.NodeVersion;
 import io.trino.spi.catalog.CatalogName;
 import io.trino.spi.connector.ConnectorMetadata;
 import io.trino.spi.connector.ConnectorViewDefinition;
+import io.trino.spi.connector.MetadataProvider;
 import io.trino.spi.connector.SchemaTableName;
 import io.trino.spi.security.ConnectorIdentity;
 import io.trino.spi.type.VarcharType;
@@ -229,6 +230,7 @@ public class TestTrinoSnowflakeCatalog
                 PLANNER_CONTEXT.getTypeManager(),
                 jsonCodec(CommitTaskData.class),
                 catalog,
+                MetadataProvider.NOOP_METADATA_PROVIDER,
                 (_, _) -> {
                     throw new UnsupportedOperationException();
                 },

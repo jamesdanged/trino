@@ -27,6 +27,7 @@ import io.trino.spi.NodeVersion;
 import io.trino.spi.TrinoException;
 import io.trino.spi.catalog.CatalogName;
 import io.trino.spi.connector.ConnectorMetadata;
+import io.trino.spi.connector.MetadataProvider;
 import io.trino.spi.security.PrincipalType;
 import io.trino.spi.security.TrinoPrincipal;
 import org.apache.iceberg.catalog.Namespace;
@@ -151,6 +152,7 @@ public class TestTrinoRestCatalog
                     PLANNER_CONTEXT.getTypeManager(),
                     jsonCodec(CommitTaskData.class),
                     catalog,
+                    MetadataProvider.NOOP_METADATA_PROVIDER,
                     (_, _) -> {
                         throw new UnsupportedOperationException();
                     },
